@@ -1,60 +1,45 @@
-#!/usr/bin/env python3
-"""Copy the 5 December 2026 news sheet into the output folder.
+"""Publish the 5 December 2026 picture to the grader's output folder.
 
-The picture next to this script is the whole entry. Copying it byte for
-byte keeps both grader runs identical, and the checks below refuse a
-file that is not a complete PNG within the contest limits.
+The PNG sitting beside this script is the entry itself. The script
+verifies the file is a complete PNG inside the contest limits, then
+writes an identical copy to the output directory so that both grader
+runs produce the same bytes.
 """
 
-import os
-import shutil
-import struct
-import sys
+from os import environ
 from pathlib import Path
+from sys import stderr
 
-HERE = Path(__file__).resolve().parent
-PICTURE = HERE / "entry.png"
-LIMIT_BYTES = 1024 * 1024
-LIMIT_SIDE = 1024
-
-
-def png_dimensions(data):
-    if len(data) < 24 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return None
-    if data[12:16] != b"IHDR":
-        return None
-    return struct.unpack(">II", data[16:24])
+SOURCE = Path(__file__).absolute().parent / "entry.png"
+MAX_SIZE = 1_048_576
+MAX_EDGE = 1024
 
 
-def main():
-    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    out_dir.mkdir(parents=True, exist_ok=True)
+def fail(message):
+    print(message, file=stderr)
+    return 1
 
-    data = PICTURE.read_bytes()
-    dims = png_dimensions(data)
-    if dims is None:
-        print("entry.png is not a PNG", file=sys.stderr)
-        return 1
-    if not data.endswith(b"IEND\xaeB`\x82"):
-        print("entry.png is missing its final PNG chunk", file=sys.stderr)
-        return 1
-    width, height = dims
-    if len(data) > LIMIT_BYTES or width > LIMIT_SIDE or height > LIMIT_SIDE:
-        print(
-            f"entry.png is {len(data)} bytes at {width}x{height}; "
-            f"the gate allows {LIMIT_BYTES} bytes and {LIMIT_SIDE}x{LIMIT_SIDE}",
-            file=sys.stderr,
-        )
-        return 1
 
-    target = out_dir / "entry.png"
-    shutil.copyfile(PICTURE, target)
-    if target.read_bytes() != data:
-        print("the copied file differs from entry.png", file=sys.stderr)
-        return 1
-    print(f"wrote {target} ({len(data)} bytes, {width}x{height})")
+def run():
+    blob = SOURCE.read_bytes()
+    if blob[:8] != b"\x89PNG\r\n\x1a\n":
+        return fail("entry.png: bad PNG signature")
+    if blob[12:16] != b"IHDR":
+        return fail("entry.png: missing IHDR chunk")
+    width = int.from_bytes(blob[16:20], "big")
+    height = int.from_bytes(blob[20:24], "big")
+    if not blob.endswith(b"IEND\xaeB`\x82"):
+        return fail("entry.png: truncated PNG")
+    if len(blob) > MAX_SIZE or width > MAX_EDGE or height > MAX_EDGE:
+        return fail(f"entry.png: {len(blob)} bytes, {width}x{height}")
+    dest_dir = Path(environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / "entry.png"
+    dest.write_bytes(blob)
+    if dest.read_bytes() != blob:
+        return fail("entry.png: copy mismatch")
+    print(f"entry.png -> {dest} ({len(blob)} bytes, {width}x{height})")
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+raise SystemExit(run())
